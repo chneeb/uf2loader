@@ -239,6 +239,7 @@ static void load_directory(const char *path)
   }
   f_closedir(&dir);
   selected_index = 0;
+  update_required = 1;
 }
 
 // Draw the title header
@@ -356,7 +357,7 @@ static void ui_update_selected_entry()
 {
   if (last_selected_index != selected_index)
   {
-    uint16_t y = entries[last_selected_index % ITEMS_PER_PAGE].y;
+    uint16_t y = entries[last_selected_index].y;
     draw_rect_spi(UI_X, y - 1, UI_X + UI_WIDTH - 1, y + FONT_HEIGHT, COLOR_BG);
     ui_draw_directory_entry(last_selected_index);
     last_selected_index = selected_index;
@@ -415,14 +416,16 @@ static void ui_draw_directory_list(void)
 
   if (page_index != last_page_index)
   {
-    draw_rect_spi(UI_X, y_start, UI_X + UI_WIDTH - 1, UI_Y + UI_HEIGHT - STATUS_BAR_HEIGHT - 1,
-                  COLOR_BG);
     last_page_index = page_index;
     update_required = 1;
   }
   last_scrolling = time_us_64() / 1000;
   if (update_required)
   {
+    draw_rect_spi(UI_X, y_start, UI_X + UI_WIDTH - 1, UI_Y + UI_HEIGHT - STATUS_BAR_HEIGHT - 1,
+                  COLOR_BG);
+    // The previous selection belongs to the old page or directory, don't draw it again
+    last_selected_index = selected_index;
     for (int i = page_index; i < page_index + ITEMS_PER_PAGE; i++)
     {
       if (i >= entry_count) break;
