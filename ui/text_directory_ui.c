@@ -64,6 +64,7 @@ enum entry_type_e
   ENTRY_IS_FILE,
   ENTRY_IS_DIR,
   ENTRY_IS_LAST_APP,
+  ENTRY_IS_PARENT,
 };
 
 // Data structure for directory entries
@@ -131,7 +132,7 @@ static void draw_text(int x, int y, const char *text, int foreground, int backgr
  */
 static void format_file_size(off_t size, int type, char *buf, size_t buf_size)
 {
-  if (type == ENTRY_IS_LAST_APP)
+  if (type == ENTRY_IS_LAST_APP || type == ENTRY_IS_PARENT)
   {
     snprintf(buf, buf_size, "");
   }
@@ -216,7 +217,18 @@ static void load_directory(const char *path)
     entry_count = 0;
     return;
   }
-  set_default_entry();
+
+  // The root folder offers the current app, subfolders the way back up
+  if (strcmp(path, FW_PATH) == 0)
+  {
+    set_default_entry();
+  }
+  else
+  {
+    strlcpy(entries[0].name, "..", sizeof(entries[0].name));
+    entries[0].type = ENTRY_IS_PARENT;
+    entries[0].file_size = 0;
+  }
 
   entry_count = 1;
   while ((f_readdir(&dir, &fno)) == FR_OK && entry_count < MAX_ENTRIES)
@@ -400,6 +412,8 @@ static void ui_clear_directory_list(void)
   draw_rect_spi(UI_X, y_start, UI_X + UI_WIDTH - 1, UI_Y + UI_HEIGHT - STATUS_BAR_HEIGHT - 1,
                 COLOR_BG);
 
+  // Without the SD card only the current app can be started, also from a subfolder
+  set_default_entry();
   entry_count = 1;
   last_selected_index = 0;
   selected_index = 0;
@@ -569,6 +583,9 @@ void process_key_event()
         {
           case ENTRY_IS_DIR:
             enter_dir();
+            break;
+          case ENTRY_IS_PARENT:
+            leave_dir();
             break;
           case ENTRY_IS_LAST_APP:
             if (final_callback)
