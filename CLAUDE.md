@@ -101,6 +101,20 @@ with `-B build` it is `output/` in the repo. Both are gitignored.
   `watchdog_caused_reboot()` reports as true. Apps that use a watchdog reboot as
   their own signal should check `watchdog_enable_caused_reboot()` instead.
 
+## ESP32 / ESP32-S3
+
+uf2loader doesn't port to the ESP32: it depends on the RP2040 boot2 and the
+RP2350 partition table/ATRANS mapping, loading the menu into RAM, UF2 blocks,
+watchdog scratch registers and the app's vector table. On the ESP32 the same
+job is done with ESP-IDF's partition table and OTA API (menu in `factory`,
+apps written to `ota_0`, `esp_ota_set_boot_partition()`).
+
+Use **Launcher** (github.com/bmorcelli/Launcher, MIT) for that: actively
+maintained (3.0.0 in Nov 2026), ESP32/S2/S3/C3/C5/C6/P4, installs `.bin` from
+SD or over the network, a new board needs two files under `boards/`.
+M5Stack-SD-Updater is unmaintained (last release Oct 2023). Only the menu
+logic of `ui/text_directory_ui.c` would be worth reusing.
+
 ## Open items
 
 - After `..` or Backspace the cursor goes to the top of the parent folder;
