@@ -2,8 +2,12 @@ project(ui C CXX ASM)
 
 add_subdirectory(lib/sdmmc)
 add_subdirectory(lib/fatfs)
-# The pizero's native USB port is a host for the menu input, no USB drive mode
-if (NOT UF2LOADER_BOARD STREQUAL "pizero")
+# On the HDMI boards the native USB port is a host for the menu input, no USB
+# drive mode
+if (UF2LOADER_BOARD STREQUAL "pizero" OR UF2LOADER_BOARD STREQUAL "dvi" OR UF2LOADER_BOARD STREQUAL "olimex")
+  set(ui_usb_host 1)
+endif()
+if (NOT ui_usb_host)
   add_subdirectory(lib/usb_msc)
   set(ui_usb_msc usb_msc)
 endif()
@@ -43,7 +47,9 @@ if (UF2LOADER_BOARD STREQUAL "pizero")
          ui_ld "${ui_ld}")
   file(WRITE ${CMAKE_CURRENT_BINARY_DIR}/memmap_ui.ld "${ui_ld}")
   pico_set_linker_script(ui ${CMAKE_CURRENT_BINARY_DIR}/memmap_ui.ld)
+endif()
 
+if (ui_usb_host)
   target_sources(ui PRIVATE input_usb.c lib/hidparser/hidparser.c)
   target_include_directories(ui PRIVATE usb_host lib/hidparser)
   target_link_libraries(ui tinyusb_host)

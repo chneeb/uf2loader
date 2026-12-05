@@ -9,6 +9,8 @@
 #include "restouch.h"
 #elif UF2LOADER_BOARD_PIZERO
 #include "pizero.h"
+#elif UF2LOADER_BOARD_DVI || UF2LOADER_BOARD_OLIMEX
+#include "dvi.h"
 #else
 #error "No board selected, set UF2LOADER_BOARD in CMake"
 #endif

@@ -1,6 +1,7 @@
 // HDMI output for the menu (LCD_DVI boards): the lcdspi drawing calls the menu
 // uses, drawn into a 320x240 RGB332 framebuffer that core 1 sends out as
-// 640x480 DVI with every pixel doubled in both directions (PicoDVI).
+// 640x480 DVI with every pixel doubled in both directions: PicoDVI on the
+// RP2040, HSTX on the RP2350 (LCD_HSTX, lcdhstx.c).
 //
 // The menu runs from RAM, so core 1 never reads flash, and the menu can write
 // flash while the picture keeps running.
@@ -15,11 +16,15 @@
 #include "hardware/sync.h"
 #include "hardware/vreg.h"
 
+#include "lcdspi.h"
+
+#if LCD_HSTX
+#include "lcdhstx.h"
+#else
 #include "dvi.h"
 #include "dvi_serialiser.h"
 #include "tmds_encode.h"
-
-#include "lcdspi.h"
+#endif
 #include "fonts/font1.h"
 
 #define FB_WIDTH LCD_WIDTH
@@ -27,7 +32,9 @@
 
 static uint8_t __attribute__((aligned(4))) framebuf[FB_WIDTH * FB_HEIGHT];
 
+#if !LCD_HSTX
 static struct dvi_inst dvi0;
+#endif
 
 static const unsigned char *font = font1;
 static int current_x, current_y;
@@ -37,6 +44,16 @@ static inline uint8_t rgb332(int c)
 {
   return ((c >> 16) & 0xE0) | (((c >> 8) & 0xE0) >> 3) | ((c & 0xC0) >> 6);
 }
+
+#if LCD_HSTX
+
+void lcd_init(void)
+{
+  memset(framebuf, 0, sizeof(framebuf));
+  hstx_out_start(framebuf, FB_WIDTH, FB_HEIGHT);
+}
+
+#else
 
 // Core 1: TMDS-encode one framebuffer line per scanline pair, forever. The
 // DVI DMA interrupt also runs on this core.
@@ -88,6 +105,8 @@ void lcd_init(void)
   dvi_init(&dvi0, next_striped_spin_lock_num(), next_striped_spin_lock_num());
   multicore_launch_core1(core1_main);
 }
+
+#endif
 
 void lcd_clear(void) { memset(framebuf, rgb332(BLACK), sizeof(framebuf)); }
 

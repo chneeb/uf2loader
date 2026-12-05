@@ -4,12 +4,14 @@ uf2loader is an SD card bootloader for the RP2040 and RP2350: a small resident
 stage in flash loads a menu (a RAM-only UF2) from the SD card, and the menu
 installs app UF2s from the card into flash and starts them. Originally PicoCalc
 only; this fork adds the Waveshare Pico-ResTouch-LCD-2.8 and the Waveshare
-RP2040-PiZero (HDMI, USB input).
+RP2040-PiZero (HDMI, USB input), and Pico 2 boards with HDMI on the HSTX
+pins (the DVI board, the Olimex RP2040-PICO-PC).
 
-Remotes: `origin` = upstream (github.com/pelrun/uf2loader), `fork` = the
-user's fork (github.com/chneeb/uf2loader). Board work lives on the
-`restouch-port` branch, pushed to `fork`; no upstream PR yet. The PiZero port
-is on `pizero-port`, branched from `restouch-port`.
+Remotes: `origin` = the user's fork (github.com/chneeb/uf2loader); upstream is
+github.com/pelrun/uf2loader. Board work lives on the `restouch-port` branch; no
+upstream PR yet. The PiZero port is on `pizero-port`, branched from
+`restouch-port`, and the DVI/Olimex boards on `dvi-port`, branched from
+`pizero-port`.
 
 ## Layout
 
@@ -32,11 +34,12 @@ ui/              Menu (BOOT2040.UF2 / BOOT2350.UF2, no_flash RAM image)
 common/
   bootloader/    proginfo.c: magic + flash_end in the app's vector table, stage3 commands
   lcdspi/        LCD driver: ILI9488 (PicoCalc) or ST7789 (ResTouch); lcddvi.c is
-                 the same API on an HDMI framebuffer (PiZero)
+                 the same API on an HDMI framebuffer, sent out by PicoDVI
+                 (PiZero) or lcdhstx.c (DVI, Olimex)
   petit_fatfs/   Petit FatFs + SPI disk driver used by stage3
   i2ckbd/        PicoCalc keyboard (only linked for picocalc)
 boards/          Per-board pin/feature headers, selected by UF2LOADER_BOARD
-  board_config.h Includes picocalc.h, restouch.h or pizero.h; board_sd_bus_init()
+  board_config.h Includes picocalc.h, restouch.h, pizero.h or dvi.h; board_sd_bus_init()
 diag/            PicoCalc-only diagnostic app
 ```
 
@@ -57,10 +60,15 @@ make -C build/restouch-pico2 -j$(nproc)
 cmake -S . -B build/pizero-pico -DPICO_BOARD=waveshare_rp2040_pizero \
       -DUF2LOADER_BOARD=pizero -DUF2LOADER_USB_MSC=OFF
 make -C build/pizero-pico -j$(nproc)
+
+# DVI board / Olimex RP2040-PICO-PC, Pico 2 only
+cmake -S . -B build/dvi-pico2 -DPICO_BOARD=pico2 -DUF2LOADER_BOARD=dvi
+make -C build/dvi-pico2 -j$(nproc)
+# Olimex: -DUF2LOADER_BOARD=olimex and build/olimex-pico2
 ```
 
 Options:
-- `UF2LOADER_BOARD` = `picocalc` (default) | `restouch` | `pizero`
+- `UF2LOADER_BOARD` = `picocalc` (default) | `restouch` | `pizero` | `dvi` | `olimex`
 - `UF2LOADER_USB_MSC` (ON): SD card as a USB drive while the menu is open. The
   user builds with OFF: the board is powered from the PC, and MSC starts as soon
   as the host enumerates, which hides the menu. Always off on the pizero, whose
@@ -183,6 +191,26 @@ remaining work: `plans/rp2040-pizero.md`.
   keyboard, wireless keyboard+mouse receiver and the SNES clone pad all work.
 - Entering the menu: press RUN twice within 0.5 s. stage3 keeps a magic value in
   `.uninitialized_data`, which RAM keeps across a RUN reset.
+
+## DVI board and Olimex RP2040-PICO-PC (Pico 2, HSTX)
+
+Board header `boards/dvi.h` (both boards; `UF2LOADER_BOARD_OLIMEX` switches
+the two pins that differ), `PICO_BOARD=pico2`. Pins as PicoGameDos'
+`boards/dvi/board.h` (`~/Source/PicoGameDos`), which runs on both boards:
+- HDMI on HSTX, GPIO 12-19: clock -/+ 12/13, pairs -/+ 14/15, 16/17, 18/19.
+  DVI board D0/D1/D2 in that order; Olimex D0, D2, D1 (`HSTX_PAIR()`).
+- SD: spi0, SCK 6, MOSI 7, MISO 4, CS 5 (DVI) or 22 (Olimex), 12.5 MHz
+  (`SD_SPI_BAUD`, as PicoGameDos/pico-snes). No card detect.
+- Input: USB host on the Pico's own port, the PiZero's `input_usb.c`. The
+  Olimex's micro-USB socket only powers the board (no data lines).
+- Display: `lcddvi.c` draws, `lcdhstx.c` sends: 640x480p60 at clk_sys 252 MHz
+  (1.20 V), HSTX at clk_sys / 2, so the USB PLL stays at 48 MHz. Core 1 takes
+  the DMA interrupt and widens each 320-pixel row one row ahead of the scan.
+- Entering the menu: RUN twice within 0.5 s (`DOUBLE_RESET_TIMEOUT_MS`). The
+  Olimex's reset button (RST1, net nRESET) is on RUN; the DVI board needs a
+  button from RUN to GND.
+- Not yet tested on hardware (2026-12-05): picture, USB input, flash writes
+  at 252 MHz, and that the double-reset flag survives the RP2350's bootrom.
 
 ## Apps tested on the ResTouch (Pico 2)
 

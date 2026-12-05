@@ -51,7 +51,11 @@
 #define SD_SPI_MOSI SD_MOSI_PIN
 
 #define SD_SPI_BAUDRATE_INIT (400 * 1000)
+#ifdef SD_SPI_BAUD
+#define SD_SPI_BAUDRATE SD_SPI_BAUD
+#else
 #define SD_SPI_BAUDRATE (20 * 1000 * 1000)
+#endif
 
 #if SD_LCD_SHARED_BUS
 // The LCD leaves the shared bus at its own clock, restored on every select
