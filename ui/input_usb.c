@@ -16,6 +16,7 @@
 #include "key_event.h"
 #include "input_usb.h"
 #if USB_INFO
+#include "host/hcd.h"
 #include <stdio.h>
 #include "lcdspi.h"
 #endif
@@ -473,12 +474,46 @@ static char info_proto[MAX_DEV][MAX_ITF];
 static uint32_t info_count[MAX_DEV][MAX_ITF];
 static uint8_t info_len[MAX_DEV][MAX_ITF], info_bytes[MAX_DEV][MAX_ITF][8];
 static volatile bool info_dirty;
+// First line: devices attached (root port and hub events), USB transfers
+// completed, devices fully set up (tuh_mount_cb) now connected, and the last
+// set-up device's address, VID:PID and HID interfaces in use of CFG_TUH_HID
+static volatile uint32_t info_attach, info_xfers;
+static int info_devices;
+static uint8_t info_last_dev;
+static uint16_t info_last_vid, info_last_pid;
+
+void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr)
+{
+  (void)rhport;
+  (void)in_isr;
+  if (eventid == HCD_EVENT_DEVICE_ATTACH) info_attach++;
+  else if (eventid == HCD_EVENT_XFER_COMPLETE) info_xfers++;
+}
+
+void tuh_umount_cb(uint8_t dev_addr)
+{
+  (void)dev_addr;
+  if (info_devices) info_devices--;
+  info_dirty = true;
+}
 
 static void info_draw(void)
 {
   int y = UI_Y + UI_HEIGHT - 16 - 6 * 12;
   draw_rect_spi(0, y, LCD_WIDTH - 1, y + 6 * 12 - 1, BLACK);
   info_dirty = false;
+  {
+    int used = 0;
+    for (int d = 0; d < MAX_DEV; d++)
+      for (int i = 0; i < MAX_ITF; i++) used += info_proto[d][i] != 0;
+    char line[48];
+    snprintf(line, sizeof(line), "att%lu xf%lu dev%d d%u %04x:%04x hid%d/%d",
+             (unsigned long)info_attach, (unsigned long)info_xfers, info_devices, info_last_dev,
+             info_last_vid, info_last_pid, used, MAX_ITF);
+    lcd_set_cursor(0, y);
+    lcd_print_string_color(line, CYAN, BLACK);
+    y += 12;
+  }
   for (int d = 0; d < MAX_DEV; d++)
   {
     for (int i = 0; i < MAX_ITF; i++)
@@ -510,6 +545,12 @@ static bool itf_keyboard[MAX_DEV][MAX_ITF];
 // other interface waits for the control pipe.
 void tuh_mount_cb(uint8_t dev_addr)
 {
+#if USB_INFO
+  info_devices++;
+  info_last_dev = dev_addr;
+  tuh_vid_pid_get(dev_addr, &info_last_vid, &info_last_pid);
+  info_dirty = true;
+#endif
   if (dev_addr < MAX_DEV)
   {
     for (uint8_t i = 0; i < MAX_ITF; i++)
@@ -670,7 +711,7 @@ int usb_input_get_key(void)
 
 #if USB_INFO
   static uint32_t info_time;
-  if (info_dirty && (int32_t)(now - info_time) >= 0)
+  if ((int32_t)(now - info_time) >= 0)
   {
     info_time = now + 250 * 1000;
     info_draw();
