@@ -156,6 +156,31 @@ enum bootmode_e read_bootmode()
   return BOOT_DEFAULT;
 }
 
+#elif defined(DOUBLE_RESET_TIMEOUT_MS) && PICO_RP2350
+
+#include "hardware/structs/powman.h"
+
+// Pressing RUN twice in quick succession enters the menu. A flag is set for
+// DOUBLE_RESET_TIMEOUT_MS after reset; a second reset within that time finds
+// it still set. On the RP2350 the flag is powman's CHIP_RESET.DOUBLE_TAP,
+// made for this (the boot ROM's own double tap to BOOTSEL, which only reads
+// it when enabled in OTP): a RUN reset keeps it, a power cycle clears it.
+// A flag in RAM did not survive a RUN reset here (Pico 2 on the Olimex).
+enum bootmode_e read_bootmode()
+{
+  if (powman_hw->chip_reset & POWMAN_CHIP_RESET_DOUBLE_TAP_BITS)
+  {
+    hw_clear_bits(&powman_hw->chip_reset, POWMAN_PASSWORD_BITS | POWMAN_CHIP_RESET_DOUBLE_TAP_BITS);
+    return BOOT_SD;
+  }
+
+  hw_set_bits(&powman_hw->chip_reset, POWMAN_PASSWORD_BITS | POWMAN_CHIP_RESET_DOUBLE_TAP_BITS);
+  sleep_ms(DOUBLE_RESET_TIMEOUT_MS);
+  hw_clear_bits(&powman_hw->chip_reset, POWMAN_PASSWORD_BITS | POWMAN_CHIP_RESET_DOUBLE_TAP_BITS);
+
+  return BOOT_DEFAULT;
+}
+
 #elif defined(DOUBLE_RESET_TIMEOUT_MS)
 
 // Pressing RUN twice in quick succession enters the menu. RAM keeps its
