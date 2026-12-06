@@ -165,9 +165,17 @@ static_assert(QMI_ATRANS0_SIZE_LSB == QMI_ATRANS1_SIZE_LSB, "ATRANS definitions 
 static_assert(QMI_ATRANS0_SIZE_RESET == QMI_ATRANS1_SIZE_RESET,
               "ATRANS definitions no longer valid");
 
+static uint32_t app_partition_offset, app_partition_size;
+
+uint32_t bl_app_partition_offset(void) { return app_partition_offset; }
+uint32_t bl_app_partition_size(void) { return app_partition_size; }
+
 void bl_remap_flash(uint32_t offset, uint32_t size)
 {
   uint32_t sector_offset = offset >> 12;  // 4k sectors
+
+  app_partition_offset = offset;
+  app_partition_size = size;
 
   unsigned int base_reset[] = {QMI_ATRANS0_BASE_RESET, QMI_ATRANS1_BASE_RESET,
                                QMI_ATRANS2_BASE_RESET, QMI_ATRANS3_BASE_RESET};
