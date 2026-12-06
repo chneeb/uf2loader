@@ -24,10 +24,17 @@ elseif (UF2LOADER_BOARD STREQUAL "dvi" OR UF2LOADER_BOARD STREQUAL "olimex")
   target_sources(lcdspi INTERFACE
           lcddvi.c
           lcdhstx.c
+          pgd_dvi/lcd.c
+          pgd_dvi/hdmi.c
           )
 
+  # PicoGameDos' clock: 384 MHz (1.35 V, HSTX from the USB PLL) as it runs on
+  # these boards, or 252 (1.20 V, HSTX from clk_sys / 2)
+  set(UF2LOADER_HSTX_MHZ "384" CACHE STRING "DVI/Olimex menu: system clock in MHz (384 or 252)")
+  target_compile_definitions(lcdspi INTERFACE PGD_SYS_CLK_MHZ=${UF2LOADER_HSTX_MHZ})
+
   target_link_libraries(lcdspi INTERFACE pico_stdlib pico_multicore hardware_spi hardware_vreg
-                        hardware_dma hardware_clocks board_config)
+                        hardware_dma hardware_clocks hardware_pll hardware_resets board_config)
 
   option(UF2LOADER_HSTX_TEST "Colour bars for 10 s at start, LED blinks from the HDMI interrupt" OFF)
   if (UF2LOADER_HSTX_TEST)
