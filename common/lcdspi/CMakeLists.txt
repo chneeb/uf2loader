@@ -28,6 +28,11 @@ elseif (UF2LOADER_BOARD STREQUAL "dvi" OR UF2LOADER_BOARD STREQUAL "olimex")
 
   target_link_libraries(lcdspi INTERFACE pico_stdlib pico_multicore hardware_spi hardware_vreg
                         hardware_dma hardware_clocks board_config)
+
+  option(UF2LOADER_HSTX_TEST "Colour bars for 3 s at start, LED blinks from the HDMI interrupt" OFF)
+  if (UF2LOADER_HSTX_TEST)
+    target_compile_definitions(lcdspi INTERFACE HSTX_TEST=1)
+  endif()
 else()
   target_sources(lcdspi INTERFACE
           lcdspi.c

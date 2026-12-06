@@ -51,6 +51,21 @@ void lcd_init(void)
 {
   memset(framebuf, 0, sizeof(framebuf));
   hstx_out_start(framebuf, FB_WIDTH, FB_HEIGHT);
+
+#if HSTX_TEST
+  // Test build: eight colour bars in a white frame for 3 s before the menu
+  // draws. They stay up if the menu stalls before drawing (SD card mount).
+  static const int bars[8] = {WHITE, YELLOW, CYAN, GREEN, MAGENTA, RED, BLUE, GRAY};
+  for (int i = 0; i < 8; i++)
+  {
+    draw_rect_spi(i * FB_WIDTH / 8, 0, (i + 1) * FB_WIDTH / 8 - 1, FB_HEIGHT - 1, bars[i]);
+  }
+  draw_rect_spi(0, 0, FB_WIDTH - 1, 3, WHITE);
+  draw_rect_spi(0, FB_HEIGHT - 4, FB_WIDTH - 1, FB_HEIGHT - 1, WHITE);
+  lcd_set_cursor(120, 110);
+  lcd_print_string_color("HSTX TEST", BLACK, WHITE);
+  sleep_ms(3000);
+#endif
 }
 
 #else

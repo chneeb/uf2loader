@@ -154,6 +154,14 @@ static void __not_in_flash_func(dma_irq_handler)(void)
   if (!head_posted)
   {
     v_scanline = (v_scanline + 1) % V_TOTAL;
+#if HSTX_TEST
+    // Test build: the Pico's LED toggles every 30 frames (1 Hz blink)
+    static uint frames;
+    if (v_scanline == 0 && ++frames % 30 == 0)
+    {
+      gpio_xor_mask(1u << PICO_DEFAULT_LED_PIN);
+    }
+#endif
   }
 }
 
@@ -234,6 +242,11 @@ void hstx_out_start(const uint8_t *framebuf, int width, int height)
     gpio_set_slew_rate(i, GPIO_SLEW_RATE_FAST);
     gpio_set_drive_strength(i, GPIO_DRIVE_STRENGTH_12MA);
   }
+
+#if HSTX_TEST
+  gpio_init(PICO_DEFAULT_LED_PIN);
+  gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
+#endif
 
   dma_ch[0] = dma_claim_unused_channel(true);
   dma_ch[1] = dma_claim_unused_channel(true);
