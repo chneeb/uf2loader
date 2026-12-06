@@ -304,10 +304,15 @@ void hstx_out_start(const uint8_t *framebuf, int width, int height)
     memcpy(row_buf[i], vactive_head, sizeof(vactive_head));
   }
 
+  // 1.35 V, as PicoGameDos and pico-snes on these boards: at 1.30 V and below
+  // some Pico 2s (one of pico-snes' three, the user's on the Olimex) send a
+  // picture the monitor shows as black. Above the SDK's limit, lifted for it.
+  vreg_disable_voltage_limit();
+  vreg_set_voltage(VREG_VOLTAGE_1_35);
+  sleep_ms(100);
+
   // clk_sys 252 MHz, HSTX at half of it; clk_peri follows clk_sys, the USB PLL
   // stays at 48 MHz for the USB host
-  vreg_set_voltage(VREG_VOLTAGE_1_20);
-  sleep_ms(10);
   set_sys_clock_khz(SYS_KHZ, true);
   clock_configure_int_divider(clk_hstx, 0, CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLK_SYS,
                               SYS_KHZ * 1000, SYS_KHZ * 1000 / HSTX_HZ);
