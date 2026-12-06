@@ -15,6 +15,10 @@
 
 #include "key_event.h"
 #include "input_usb.h"
+#if USB_INFO
+#include <stdio.h>
+#include "lcdspi.h"
+#endif
 #if USB_DEBUG
 #include <stdarg.h>
 #include <stdio.h>
@@ -49,6 +53,9 @@
 
 #ifndef USB_DEBUG
 #define USB_DEBUG 0
+#endif
+#ifndef USB_INFO
+#define USB_INFO 0
 #endif
 
 #define MAX_DEV (CFG_TUH_DEVICE_MAX + 2)  // device addresses start at 1, plus hub
@@ -455,6 +462,43 @@ static uint8_t parse_keyboard(const hid_keyboard_report_t *r)
 
 /* --------------------------- TinyUSB callbacks -------------------------- */
 
+#if USB_INFO
+// Test build (UF2LOADER_USB_INFO): one line per HID interface above the status
+// bar, redrawn from the main loop only (no TinyUSB log, nothing drawn in the
+// callbacks, so the set-up keeps the normal build's timing): device and
+// interface, its declared protocol (k keyboard, m mouse, - other), the
+// protocol mode TinyUSB has (B boot, R report), reports received, the last
+// report's length and first bytes. Every interface is read.
+static char info_proto[MAX_DEV][MAX_ITF];
+static uint32_t info_count[MAX_DEV][MAX_ITF];
+static uint8_t info_len[MAX_DEV][MAX_ITF], info_bytes[MAX_DEV][MAX_ITF][8];
+static volatile bool info_dirty;
+
+static void info_draw(void)
+{
+  int y = UI_Y + UI_HEIGHT - 16 - 6 * 12;
+  draw_rect_spi(0, y, LCD_WIDTH - 1, y + 6 * 12 - 1, BLACK);
+  info_dirty = false;
+  for (int d = 0; d < MAX_DEV; d++)
+  {
+    for (int i = 0; i < MAX_ITF; i++)
+    {
+      if (!info_proto[d][i]) continue;
+      char line[48];
+      int n = snprintf(line, sizeof(line), "d%d i%d %c %c n%lu L%u", d, i, info_proto[d][i],
+                       tuh_hid_get_protocol(d, i) == HID_PROTOCOL_BOOT ? 'B' : 'R',
+                       (unsigned long)info_count[d][i], info_len[d][i]);
+      for (int k = 0; k < info_len[d][i] && k < 8 && n < (int)sizeof(line) - 3; k++)
+        n += snprintf(line + n, sizeof(line) - n, " %02x", info_bytes[d][i][k]);
+      lcd_set_cursor(0, y);
+      lcd_print_string_color(line, YELLOW, BLACK);
+      y += 12;
+      if (y > UI_Y + UI_HEIGHT - 16 - 12) return;
+    }
+  }
+}
+#endif
+
 // Keyboard interfaces, asked for the boot protocol again once their device is
 // mounted (tuh_mount_cb)
 static bool itf_keyboard[MAX_DEV][MAX_ITF];
@@ -490,6 +534,12 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
   {
     itf_buttons[dev_addr][instance] = 0;
     itf_keyboard[dev_addr][instance] = proto == HID_ITF_PROTOCOL_KEYBOARD;
+#if USB_INFO
+    info_proto[dev_addr][instance] = proto == HID_ITF_PROTOCOL_KEYBOARD ? 'k' : proto == HID_ITF_PROTOCOL_MOUSE ? 'm' : '-';
+    info_count[dev_addr][instance] = 0;
+    info_len[dev_addr][instance] = 0;
+    info_dirty = true;
+#endif
     itf_map[dev_addr][instance] = NULL;
     for (unsigned i = 0; i < count_of(pad_maps); i++)
     {
@@ -537,7 +587,7 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
   {
     used = used || itf_map[dev_addr][instance] || pad_info[dev_addr][instance];
   }
-  if (used || USB_DEBUG)
+  if (used || USB_DEBUG || USB_INFO)
   {
     tuh_hid_receive_report(dev_addr, instance);
   }
@@ -554,6 +604,10 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
   {
     itf_buttons[dev_addr][instance] = 0;
     itf_keyboard[dev_addr][instance] = false;
+#if USB_INFO
+    info_proto[dev_addr][instance] = 0;
+    info_dirty = true;
+#endif
     if (pad_info[dev_addr][instance]) USB_FreeReportInfo(pad_info[dev_addr][instance]);
     pad_info[dev_addr][instance] = NULL;
   }
@@ -562,6 +616,16 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
 void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *report,
                                 uint16_t len)
 {
+#if USB_INFO
+  if (dev_addr < MAX_DEV && instance < MAX_ITF)
+  {
+    info_count[dev_addr][instance]++;
+    info_len[dev_addr][instance] = (uint8_t)(len > 255 ? 255 : len);
+    memcpy(info_bytes[dev_addr][instance], report, len < 8 ? len : 8);
+    info_dirty = true;
+  }
+#endif
+
   if (dev_addr < MAX_DEV && instance < MAX_ITF)
   {
     uint8_t proto = tuh_hid_interface_protocol(dev_addr, instance);
@@ -603,6 +667,15 @@ int usb_input_get_key(void)
   uint8_t buttons = 0;
 
   tuh_task();
+
+#if USB_INFO
+  static uint32_t info_time;
+  if (info_dirty && (int32_t)(now - info_time) >= 0)
+  {
+    info_time = now + 250 * 1000;
+    info_draw();
+  }
+#endif
 
 #if USB_DEBUG
   // Refresh a few times a second, so the line state and counters stay current
