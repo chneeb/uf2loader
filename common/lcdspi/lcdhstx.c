@@ -3,15 +3,21 @@
 // 320x240 RGB332 framebuffer; this sends it out as 640x480p60 with every
 // pixel doubled in both directions.
 //
-// Follows pico-examples' hstx/dvi_out_hstx_encoder (BSD-3-Clause): two DMA
-// channels chained ping-pong, each reloaded from an interrupt with the piece
-// after next. A blank line is one piece (its command list), a visible line
-// two: the command list with the sync and porches, then 640 pixels. The pin
-// set-up (pairs -,+, lanes routed by HSTX_PAIR) is PicoGameDos' boards/dvi.
-//
-// Core 1 widens each framebuffer row into a 640-byte line buffer (each pixel
-// twice) one row ahead of the scan, and takes the DMA interrupt. The menu runs
-// from RAM, so the picture keeps running while core 0 writes flash.
+// Built as PicoGameDos' boards/dvi/lcd.c (same author), which works on both
+// boards, itself after pico-examples' hstx/dvi_out_hstx_encoder
+// (BSD-3-Clause):
+// - Two DMA channels chained ping-pong, each reloaded from an interrupt on
+//   core 1 with the line after next. Every line is one piece: a blank line
+//   its command list, a visible line a row buffer holding the line's head
+//   (sync, porches, the TMDS command) and then 320 words, each a BGR555
+//   pixel in both halves (two output pixels).
+// - A reload that comes too late lets the chain replay a stale piece; the
+//   interrupt then sees its channel busy again or both channels finished,
+//   and restarts the stream from the top of a frame.
+// - Core 1 converts the next framebuffer row into the free row buffer while
+//   the current row's second line is being sent.
+// The menu runs from RAM, so the picture keeps running while core 0 writes
+// flash.
 
 #include <string.h>
 
@@ -21,6 +27,7 @@
 #include "hardware/dma.h"
 #include "hardware/gpio.h"
 #include "hardware/irq.h"
+#include "hardware/resets.h"
 #include "hardware/structs/bus_ctrl.h"
 #include "hardware/structs/hstx_ctrl.h"
 #include "hardware/structs/hstx_fifo.h"
@@ -72,7 +79,9 @@ static uint32_t vblank_vsync_on[] = {
     HSTX_CMD_RAW_REPEAT | (H_BACK + H_ACTIVE), SYNC_V0_H1,
     HSTX_CMD_NOP};
 
-static uint32_t vactive_head[] = {
+// Exactly this long: a word more would be taken as pixels
+#define HEAD_WORDS 9
+static const uint32_t vactive_head[HEAD_WORDS] = {
     HSTX_CMD_RAW_REPEAT | H_FRONT, SYNC_V1_H1,
     HSTX_CMD_NOP,
     HSTX_CMD_RAW_REPEAT | H_SYNC, SYNC_V1_H0,
@@ -80,106 +89,86 @@ static uint32_t vactive_head[] = {
     HSTX_CMD_RAW_REPEAT | H_BACK, SYNC_V1_H1,
     HSTX_CMD_TMDS | H_ACTIVE};
 
+#define LINE_WORDS (HEAD_WORDS + H_ACTIVE / 2)
+
 static const uint8_t *fb;
 static int fb_width, fb_height;
 
-// Two widened rows: row r is in line_buf[r & 1] for scanlines 2r and 2r+1
-static uint32_t line_buf[2][H_ACTIVE / 4];
+// Row r is sent from row_buf[r & 1] on lines 2r and 2r+1
+static uint32_t row_buf[2][LINE_WORDS];
 
-static uint dma_ch[2];
-static bool dma_pong;
-static uint v_scanline = 2;
-static bool head_posted;
+// RGB332 to BGR555, the same pixel in both halves of the word
+static uint32_t palette[256];
 
-// Each RGB332 pixel twice: 4 source pixels make 2 words
-static void __not_in_flash_func(widen_row)(int row)
+static uint ch_a, ch_b;
+static bool pong;          // the channel that finishes next: 0 ch_a, 1 ch_b
+static uint line;          // the line the next posted piece sends
+static volatile uint32_t restarts;
+
+static void __not_in_flash_func(fill_row)(int row)
 {
-  const uint32_t *src = (const uint32_t *)&fb[row * fb_width];
-  uint32_t *dst = line_buf[row & 1];
+  const uint8_t *src = &fb[row * fb_width];
+  uint32_t *dst = &row_buf[row & 1][HEAD_WORDS];
 
-  for (int i = 0; i < fb_width / 4; i++)
+  for (int i = 0; i < fb_width; i++)
   {
-    uint32_t p = src[i];
-    uint32_t lo = (p & 0xff) | (p & 0xff00) << 8;
-    uint32_t hi = (p >> 16 & 0xff) | (p >> 16 & 0xff00) << 8;
-    dst[2 * i]     = lo | lo << 8;
-    dst[2 * i + 1] = hi | hi << 8;
+    dst[i] = palette[src[i]];
   }
 }
 
-static void __not_in_flash_func(dma_irq_handler)(void)
+// Queue the piece for `line` on channel i (0 ch_a, 1 ch_b), then move on a line
+static void __not_in_flash_func(post)(int i)
 {
-  uint ch_num = dma_ch[dma_pong];
-  dma_channel_hw_t *ch = &dma_hw->ch[ch_num];
+  dma_channel_hw_t *ch = &dma_hw->ch[i ? ch_b : ch_a];
 
-  dma_hw->intr = 1u << ch_num;
-  dma_pong = !dma_pong;
-
-  if (v_scanline >= V_FRONT && v_scanline < V_FRONT + V_SYNC)
+  if (line >= V_FRONT && line < V_FRONT + V_SYNC)
   {
     ch->read_addr = (uintptr_t)vblank_vsync_on;
     ch->transfer_count = count_of(vblank_vsync_on);
   }
-  else if (v_scanline < V_BLANK)
+  else if (line < V_BLANK)
   {
     ch->read_addr = (uintptr_t)vblank_vsync_off;
     ch->transfer_count = count_of(vblank_vsync_off);
-    if (v_scanline == V_BLANK - 1)
+    if (line == V_BLANK - 1)
     {
-      widen_row(0);
+      fill_row(0);
     }
-  }
-  else if (!head_posted)
-  {
-    ch->read_addr = (uintptr_t)vactive_head;
-    ch->transfer_count = count_of(vactive_head);
-    head_posted = true;
   }
   else
   {
-    uint line = v_scanline - V_BLANK;
-    int row = line * fb_height / V_ACTIVE;
+    uint l = line - V_BLANK;
+    int row = l / 2;
 
-    ch->read_addr = (uintptr_t)line_buf[row & 1];
-    ch->transfer_count = H_ACTIVE / 4;
-    head_posted = false;
+    ch->read_addr = (uintptr_t)row_buf[row & 1];
+    ch->transfer_count = LINE_WORDS;
 
-    // The second scanline of a row: the other buffer is free for the next row
-    if ((line & 1) && row + 1 < fb_height)
+    // Row r's second line: the line before it (row r-1, the other buffer)
+    // has been sent, so that buffer can take row r+1
+    if ((l & 1) && row + 1 < fb_height)
     {
-      widen_row(row + 1);
+      fill_row(row + 1);
     }
   }
 
-  if (!head_posted)
-  {
-    v_scanline = (v_scanline + 1) % V_TOTAL;
-#if HSTX_TEST
-    // Test build: the Pico's LED toggles every 30 frames (1 Hz blink)
-    static uint frames;
-    if (v_scanline == 0 && ++frames % 30 == 0)
-    {
-      gpio_xor_mask(1u << PICO_DEFAULT_LED_PIN);
-    }
-#endif
-  }
+  line = (line + 1) % V_TOTAL;
 }
 
-static void hstx_setup(void)
+static void __not_in_flash_func(hstx_setup)(void)
 {
-  // RGB332: red 7:5, green 4:2, blue 1:0, each rotated to the top of its lane
-  hstx_ctrl_hw->expand_tmds = 2 << HSTX_CTRL_EXPAND_TMDS_L2_NBITS_LSB | 0 << HSTX_CTRL_EXPAND_TMDS_L2_ROT_LSB |
-                              2 << HSTX_CTRL_EXPAND_TMDS_L1_NBITS_LSB | 29 << HSTX_CTRL_EXPAND_TMDS_L1_ROT_LSB |
-                              1 << HSTX_CTRL_EXPAND_TMDS_L0_NBITS_LSB | 26 << HSTX_CTRL_EXPAND_TMDS_L0_ROT_LSB;
-  // A pixel per byte, 4 per word; control words go out raw
-  hstx_ctrl_hw->expand_shift = 4 << HSTX_CTRL_EXPAND_SHIFT_ENC_N_SHIFTS_LSB |
-                               8 << HSTX_CTRL_EXPAND_SHIFT_ENC_SHIFT_LSB |
+  // BGR555: blue (14:10), green (9:5) and red (4:0) rotated to bits 7:3 of
+  // lanes 0, 1, 2
+  hstx_ctrl_hw->expand_tmds = 4 << HSTX_CTRL_EXPAND_TMDS_L2_NBITS_LSB | 29 << HSTX_CTRL_EXPAND_TMDS_L2_ROT_LSB |
+                              4 << HSTX_CTRL_EXPAND_TMDS_L1_NBITS_LSB | 2 << HSTX_CTRL_EXPAND_TMDS_L1_ROT_LSB |
+                              4 << HSTX_CTRL_EXPAND_TMDS_L0_NBITS_LSB | 7 << HSTX_CTRL_EXPAND_TMDS_L0_ROT_LSB;
+  // Two pixels per word; control words go out raw
+  hstx_ctrl_hw->expand_shift = 2 << HSTX_CTRL_EXPAND_SHIFT_ENC_N_SHIFTS_LSB |
+                               16 << HSTX_CTRL_EXPAND_SHIFT_ENC_SHIFT_LSB |
                                1 << HSTX_CTRL_EXPAND_SHIFT_RAW_N_SHIFTS_LSB |
                                0 << HSTX_CTRL_EXPAND_SHIFT_RAW_SHIFT_LSB;
 
   // HSTX bit n is GPIO HSTX_FIRST_PIN + n; each pair is -,+ (- inverted).
   // Bits 0/1 carry the clock, pair p bits 2+2p/3+2p, lane l on HSTX_PAIR(l).
-  hstx_ctrl_hw->csr = 0;
   hstx_ctrl_hw->bit[0] = HSTX_CTRL_BIT0_CLK_BITS | HSTX_CTRL_BIT0_INV_BITS;
   hstx_ctrl_hw->bit[1] = HSTX_CTRL_BIT0_CLK_BITS;
   for (uint lane = 0; lane < 3; lane++)
@@ -190,28 +179,105 @@ static void hstx_setup(void)
     hstx_ctrl_hw->bit[3 + 2 * pair] = sel;
   }
 
-  // 10 bits per pixel: 5 shifts of 2 bits, a new word every 5 clocks
+  // 10 bits per pixel: 5 shifts of 2 bits, a new pixel every 5 clocks
   hstx_ctrl_hw->csr = HSTX_CTRL_CSR_EXPAND_EN_BITS | 5u << HSTX_CTRL_CSR_CLKDIV_LSB |
                       5u << HSTX_CTRL_CSR_N_SHIFTS_LSB | 2u << HSTX_CTRL_CSR_SHIFT_LSB | HSTX_CTRL_CSR_EN_BITS;
 }
 
-static void __not_in_flash_func(core1_main)(void)
+// Stop both channels, empty HSTX and start again at line 0
+static void __not_in_flash_func(stream_start)(void)
 {
-  for (uint i = 0; i < 2; i++)
+  uint32_t mask = 1u << ch_a | 1u << ch_b;
+
+  // RP2350-E5: clear EN before aborting, or the abort can retrigger the chain
+  hw_clear_bits(&dma_hw->ch[ch_a].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+  hw_clear_bits(&dma_hw->ch[ch_b].al1_ctrl, DMA_CH0_CTRL_TRIG_EN_BITS);
+  dma_hw->abort = mask;
+  while ((dma_hw->ch[ch_a].ctrl_trig | dma_hw->ch[ch_b].ctrl_trig) & DMA_CH0_CTRL_TRIG_BUSY_BITS)
   {
-    dma_channel_config c = dma_channel_get_default_config(dma_ch[i]);
-    channel_config_set_chain_to(&c, dma_ch[!i]);
+  }
+  dma_hw->ints1 = mask;
+
+  reset_unreset_block_num_wait_blocking(RESET_HSTX);  // drops what the FIFO held
+  hstx_setup();
+
+  for (int i = 0; i < 2; i++)
+  {
+    uint ch = i ? ch_b : ch_a, chain = i ? ch_a : ch_b;
+    dma_channel_config c = dma_channel_get_default_config(ch);
+    channel_config_set_chain_to(&c, chain);
     channel_config_set_dreq(&c, DREQ_HSTX);
-    dma_channel_configure(dma_ch[i], &c, &hstx_fifo_hw->fifo, vblank_vsync_off, count_of(vblank_vsync_off), false);
+    channel_config_set_transfer_data_size(&c, DMA_SIZE_32);
+    channel_config_set_read_increment(&c, true);
+    channel_config_set_write_increment(&c, false);
+    dma_hw->ch[ch].write_addr = (uintptr_t)&hstx_fifo_hw->fifo;
+    dma_hw->ch[ch].al1_ctrl = channel_config_get_ctrl_value(&c);
   }
 
-  uint32_t mask = 1u << dma_ch[0] | 1u << dma_ch[1];
-  dma_hw->ints1 = mask;
-  dma_hw->inte1 = mask;
+  line = 0;
+  pong = false;
+  post(0);
+  post(1);
+  dma_hw->multi_channel_trigger = 1u << ch_a;
+}
+
+static void __not_in_flash_func(dma_irq_handler)(void)
+{
+  uint ch = pong ? ch_b : ch_a, other = pong ? ch_a : ch_b;
+
+  dma_hw->ints1 = 1u << ch;
+
+  // Running again, or the other one finished too: this reload comes too late
+  // and the chain has replayed a stale piece
+  if ((dma_hw->ch[ch].ctrl_trig & DMA_CH0_CTRL_TRIG_BUSY_BITS) || (dma_hw->ints1 & 1u << other))
+  {
+    restarts = restarts + 1;
+    stream_start();
+    return;
+  }
+
+  post(pong);
+  pong = !pong;
+
+#if HSTX_TEST
+  // Test build: the Pico's LED toggles every 30 frames (1 Hz blink), every
+  // 4 frames (fast) for a second after a restart
+  if (line == 0)
+  {
+    static uint frames, last_restarts, fast;
+    if (restarts != last_restarts)
+    {
+      last_restarts = restarts;
+      fast = 60;
+    }
+    frames++;
+    bool toggle;
+    if (fast)
+    {
+      fast--;
+      toggle = frames % 4 == 0;
+    }
+    else
+    {
+      toggle = frames % 30 == 0;
+    }
+    if (toggle)
+    {
+      gpio_xor_mask(1u << PICO_DEFAULT_LED_PIN);
+    }
+  }
+#endif
+}
+
+static void __not_in_flash_func(core1_main)(void)
+{
+  uint32_t mask = 1u << ch_a | 1u << ch_b;
+
   irq_set_exclusive_handler(DMA_IRQ_1, dma_irq_handler);
+  dma_hw->inte1 = mask;
   irq_set_enabled(DMA_IRQ_1, true);
 
-  dma_channel_start(dma_ch[0]);
+  stream_start();
 
   while (true)
   {
@@ -225,6 +291,19 @@ void hstx_out_start(const uint8_t *framebuf, int width, int height)
   fb_width = width;
   fb_height = height;
 
+  for (int c = 0; c < 256; c++)
+  {
+    // RGB332 to 5 bits per colour, the top bits repeated below
+    uint32_t r = (c >> 5) & 7, g = (c >> 2) & 7, b = c & 3;
+    uint32_t r5 = r << 2 | r >> 1, g5 = g << 2 | g >> 1, b5 = b << 3 | b << 1 | b >> 1;
+    uint32_t p = b5 << 10 | g5 << 5 | r5;
+    palette[c] = p | p << 16;
+  }
+  for (int i = 0; i < 2; i++)
+  {
+    memcpy(row_buf[i], vactive_head, sizeof(vactive_head));
+  }
+
   // clk_sys 252 MHz, HSTX at half of it; clk_peri follows clk_sys, the USB PLL
   // stays at 48 MHz for the USB host
   vreg_set_voltage(VREG_VOLTAGE_1_20);
@@ -232,8 +311,6 @@ void hstx_out_start(const uint8_t *framebuf, int width, int height)
   set_sys_clock_khz(SYS_KHZ, true);
   clock_configure_int_divider(clk_hstx, 0, CLOCKS_CLK_HSTX_CTRL_AUXSRC_VALUE_CLK_SYS,
                               SYS_KHZ * 1000, SYS_KHZ * 1000 / HSTX_HZ);
-
-  hstx_setup();
 
   // Fast edges and full drive for 252 Mbit/s through the series resistors
   for (int i = HSTX_FIRST_PIN; i < HSTX_FIRST_PIN + 8; i++)
@@ -248,8 +325,8 @@ void hstx_out_start(const uint8_t *framebuf, int width, int height)
   gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
 #endif
 
-  dma_ch[0] = dma_claim_unused_channel(true);
-  dma_ch[1] = dma_claim_unused_channel(true);
+  ch_a = dma_claim_unused_channel(true);
+  ch_b = dma_claim_unused_channel(true);
   bus_ctrl_hw->priority = BUSCTRL_BUS_PRIORITY_DMA_W_BITS | BUSCTRL_BUS_PRIORITY_DMA_R_BITS;
 
   multicore_launch_core1(core1_main);
