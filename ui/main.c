@@ -204,7 +204,10 @@ int main()
 
 #if PICO_RP2350
   {
-    uint8_t __attribute__((aligned(4))) workarea[4 * 1024];
+    // Static, not on the stack: main()'s frame lasts as long as the menu, and
+    // 4 KB there reaches from core 0's stack (2 KB, scratch Y) into core 1's
+    // (scratch X), which the HDMI boards' scan-out runs on
+    static uint8_t __attribute__((aligned(4))) workarea[4 * 1024];
     uintptr_t app_start_offset = 0;
     uint32_t app_size = 0;
 
