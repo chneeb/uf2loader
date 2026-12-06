@@ -203,9 +203,8 @@ void tuh_event_hook_cb(uint8_t rhport, uint32_t eventid, bool in_isr)
   else if (eventid == HCD_EVENT_XFER_COMPLETE) dbg_xfers++;
 }
 
-void tuh_mount_cb(uint8_t dev_addr)
+static void debug_device_mounted(void)
 {
-  (void)dev_addr;
   dbg_devices++;
   debug_status(NULL, 0);
 }
@@ -456,6 +455,29 @@ static uint8_t parse_keyboard(const hid_keyboard_report_t *r)
 
 /* --------------------------- TinyUSB callbacks -------------------------- */
 
+// Keyboard interfaces, asked for the boot protocol again once their device is
+// mounted (tuh_mount_cb)
+static bool itf_keyboard[MAX_DEV][MAX_ITF];
+
+// The whole device is configured: ask its keyboards for the boot protocol
+// (8-byte reports) once more. TinyUSB asks while configuring each interface
+// but ignores a refusal, and the user's wireless keyboard receiver (Olimex)
+// was not read in the menu except in the slower USB debug build. Here no
+// other interface waits for the control pipe.
+void tuh_mount_cb(uint8_t dev_addr)
+{
+  if (dev_addr < MAX_DEV)
+  {
+    for (uint8_t i = 0; i < MAX_ITF; i++)
+    {
+      if (itf_keyboard[dev_addr][i]) tuh_hid_set_protocol(dev_addr, i, HID_PROTOCOL_BOOT);
+    }
+  }
+#if USB_DEBUG
+  debug_device_mounted();
+#endif
+}
+
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_report,
                       uint16_t desc_len)
 {
@@ -467,6 +489,7 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
   if (dev_addr < MAX_DEV && instance < MAX_ITF)
   {
     itf_buttons[dev_addr][instance] = 0;
+    itf_keyboard[dev_addr][instance] = proto == HID_ITF_PROTOCOL_KEYBOARD;
     itf_map[dev_addr][instance] = NULL;
     for (unsigned i = 0; i < count_of(pad_maps); i++)
     {
@@ -519,11 +542,6 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
     tuh_hid_receive_report(dev_addr, instance);
   }
 
-  // A pause before TinyUSB configures the device's next interface: the
-  // user's wireless keyboard receiver only worked where something took that
-  // long here, in the USB debug build (TinyUSB's log) and in PicoGameDos
-  // (a line on its 115200 baud console, ~4 ms, per interface)
-  sleep_ms(5);
 }
 
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
@@ -535,6 +553,7 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
   if (dev_addr < MAX_DEV && instance < MAX_ITF)
   {
     itf_buttons[dev_addr][instance] = 0;
+    itf_keyboard[dev_addr][instance] = false;
     if (pad_info[dev_addr][instance]) USB_FreeReportInfo(pad_info[dev_addr][instance]);
     pad_info[dev_addr][instance] = NULL;
   }
@@ -549,7 +568,10 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     const pad_map_t *map = itf_map[dev_addr][instance];
 
     if (proto == HID_ITF_PROTOCOL_KEYBOARD && len >= sizeof(hid_keyboard_report_t))
-      itf_buttons[dev_addr][instance] = parse_keyboard((const hid_keyboard_report_t *)report);
+      // 9 bytes: a report-protocol report, its report ID first (the boot
+      // protocol request was refused), the boot layout after it
+      itf_buttons[dev_addr][instance] =
+          parse_keyboard((const hid_keyboard_report_t *)(len == 9 ? report + 1 : report));
     else if (map)
       itf_buttons[dev_addr][instance] = parse_mapped(map, report, len);
     else if (pad_info[dev_addr][instance])
