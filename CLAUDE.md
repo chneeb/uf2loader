@@ -199,9 +199,8 @@ remaining work: `plans/rp2040-pizero.md`.
   The menu's own descriptor check replaces TinyUSB's
   `tuh_hid_parse_report_descriptor()`, which misreads 4-byte items and can
   read far past the descriptor. Keyboards get boot protocol from TinyUSB
-  itself; the menu asks again only from `tuh_mount_cb` (whole device set up),
-  never from `tuh_hid_mount_cb`, where it would block the next interface's
-  configuration. Only interfaces the menu reads get report transfers. The
+  itself; the menu doesn't set it again from the mount callback, where that
+  would block the next interface's configuration. Only interfaces the menu reads get report transfers. The
   number pad's 8/2/4 are Up/Down/Back with NumLock on or off.
   `tuh_task()` runs at most every 10 ms (`usb_input_get_key()`), see the
   Olimex section. Tested 2026-10-11: wired keyboard, wireless keyboard+mouse

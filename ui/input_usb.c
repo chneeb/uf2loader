@@ -571,14 +571,8 @@ static void info_draw(void)
 }
 #endif
 
-// Keyboard interfaces, asked for the boot protocol again once their device is
-// mounted (tuh_mount_cb)
-static bool itf_keyboard[MAX_DEV][MAX_ITF];
-
-// The whole device is configured: ask its keyboards for the boot protocol
-// (8-byte reports) once more, in case they refused it while being set up
-// (TinyUSB ignores a refusal). Here no other interface waits for the control
-// pipe.
+#if USB_DEBUG || USB_INFO
+// A device is set up (all its interfaces)
 void tuh_mount_cb(uint8_t dev_addr)
 {
 #if USB_INFO
@@ -586,18 +580,14 @@ void tuh_mount_cb(uint8_t dev_addr)
   info_last_dev = dev_addr;
   tuh_vid_pid_get(dev_addr, &info_last_vid, &info_last_pid);
   info_dirty = true;
+#else
+  (void)dev_addr;
 #endif
-  if (dev_addr < MAX_DEV)
-  {
-    for (uint8_t i = 0; i < MAX_ITF; i++)
-    {
-      if (itf_keyboard[dev_addr][i]) tuh_hid_set_protocol(dev_addr, i, HID_PROTOCOL_BOOT);
-    }
-  }
 #if USB_DEBUG
   debug_device_mounted();
 #endif
 }
+#endif
 
 void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_report,
                       uint16_t desc_len)
@@ -610,7 +600,6 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
   if (dev_addr < MAX_DEV && instance < MAX_ITF)
   {
     itf_buttons[dev_addr][instance] = 0;
-    itf_keyboard[dev_addr][instance] = proto == HID_ITF_PROTOCOL_KEYBOARD;
 #if USB_INFO
     info_proto[dev_addr][instance] = proto == HID_ITF_PROTOCOL_KEYBOARD ? 'k' : proto == HID_ITF_PROTOCOL_MOUSE ? 'm' : '-';
     info_count[dev_addr][instance] = 0;
@@ -680,7 +669,6 @@ void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
   if (dev_addr < MAX_DEV && instance < MAX_ITF)
   {
     itf_buttons[dev_addr][instance] = 0;
-    itf_keyboard[dev_addr][instance] = false;
 #if USB_INFO
     info_proto[dev_addr][instance] = 0;
     info_dirty = true;
@@ -709,10 +697,7 @@ void tuh_hid_report_received_cb(uint8_t dev_addr, uint8_t instance, uint8_t cons
     const pad_map_t *map = itf_map[dev_addr][instance];
 
     if (proto == HID_ITF_PROTOCOL_KEYBOARD && len >= sizeof(hid_keyboard_report_t))
-      // 9 bytes: a report-protocol report, its report ID first (the boot
-      // protocol request was refused), the boot layout after it
-      itf_buttons[dev_addr][instance] =
-          parse_keyboard((const hid_keyboard_report_t *)(len == 9 ? report + 1 : report));
+      itf_buttons[dev_addr][instance] = parse_keyboard((const hid_keyboard_report_t *)report);
     else if (map)
       itf_buttons[dev_addr][instance] = parse_mapped(map, report, len);
     else if (pad_info[dev_addr][instance])
