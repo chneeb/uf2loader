@@ -44,32 +44,6 @@ uint32_t hstx_frames(void) { return frames_sent; }
 static void __not_in_flash_func(frame_start)(void)
 {
   frames_sent = frames_sent + 1;
-#if HSTX_TEST
-  // Test build: the Pico's LED toggles every 30 frames (1 Hz blink), every
-  // 4 frames (fast) for a second after the stream restarted
-  static uint32_t frames, last_restarts, fast;
-  uint32_t r = lcd_restarts();
-  if (r != last_restarts)
-  {
-    last_restarts = r;
-    fast = 60;
-  }
-  frames++;
-  bool toggle;
-  if (fast)
-  {
-    fast--;
-    toggle = frames % 4 == 0;
-  }
-  else
-  {
-    toggle = frames % 30 == 0;
-  }
-  if (toggle)
-  {
-    gpio_xor_mask(1u << PICO_DEFAULT_LED_PIN);
-  }
-#endif
 }
 
 void hstx_out_start(const uint8_t *framebuf, int width, int height)
@@ -100,11 +74,6 @@ void hstx_out_start(const uint8_t *framebuf, int width, int height)
   // clk_peri (SPI) from clk_sys at <= 150 MHz
   uint32_t sys_hz = clock_get_hz(clk_sys), div = (sys_hz + 149999999) / 150000000;
   clock_configure_int_divider(clk_peri, 0, CLOCKS_CLK_PERI_CTRL_AUXSRC_VALUE_CLK_SYS, sys_hz, div);
-
-#if HSTX_TEST
-  gpio_init(PICO_DEFAULT_LED_PIN);
-  gpio_set_dir(PICO_DEFAULT_LED_PIN, GPIO_OUT);
-#endif
 
   lcd_set_vga_dac((const uint8_t(*)[3])dac);
   lcd_set_wide_rows(fill_row, frame_start);

@@ -576,10 +576,9 @@ static void info_draw(void)
 static bool itf_keyboard[MAX_DEV][MAX_ITF];
 
 // The whole device is configured: ask its keyboards for the boot protocol
-// (8-byte reports) once more. TinyUSB asks while configuring each interface
-// but ignores a refusal, and the user's wireless keyboard receiver (Olimex)
-// was not read in the menu except in the slower USB debug build. Here no
-// other interface waits for the control pipe.
+// (8-byte reports) once more, in case they refused it while being set up
+// (TinyUSB ignores a refusal). Here no other interface waits for the control
+// pipe.
 void tuh_mount_cb(uint8_t dev_addr)
 {
 #if USB_INFO

@@ -61,11 +61,15 @@ cmake -S . -B build/pizero-pico -DPICO_BOARD=waveshare_rp2040_pizero \
       -DUF2LOADER_BOARD=pizero -DUF2LOADER_USB_MSC=OFF
 make -C build/pizero-pico -j$(nproc)
 
-# DVI board / Olimex RP2040-PICO-PC, Pico 2 only
-cmake -S . -B build/dvi-pico2 -DPICO_BOARD=pico2 -DUF2LOADER_BOARD=dvi
-make -C build/dvi-pico2 -j$(nproc)
-# Olimex: -DUF2LOADER_BOARD=olimex and build/olimex-pico2
+# DVI board / Olimex RP2040-PICO-PC, Pico 2 only. These use a build dir per
+# board with its own output dir next to it (build/olimex/output/):
+cmake -S . -B build/olimex/build -DPICO_BOARD=pico2 -DUF2LOADER_BOARD=olimex
+make -C build/olimex/build -j$(nproc)
+# DVI board: -DUF2LOADER_BOARD=dvi and build/dvi/build
 ```
+
+`PICO_SDK_PATH` must be set (`export PICO_SDK_PATH=~/Source/pico-sdk`) for a
+new configure.
 
 Options:
 - `UF2LOADER_BOARD` = `picocalc` (default) | `restouch` | `pizero` | `dvi` | `olimex`
@@ -79,6 +83,15 @@ Options:
   HID interfaces, the last interface's type and its last report. Build it in
   its own dir (`build/pizero-pico-usbdebug`) and rename its `BOOT2040.uf2` to
   `BOOT2040-usbdebug.uf2`, then relink the normal one: both write the same file.
+  Its log slows the USB set-up down, which can hide timing problems (it did on
+  the Olimex, see below).
+- `UF2LOADER_USB_INFO` (OFF, USB input boards): above the status bar, a cyan
+  line with uptime, attach events, completed transfers, set-up devices, the
+  last device's VID:PID and HID slots in use, then a yellow line per HID
+  interface (declared protocol, boot/report mode, report count, last report).
+  Panics and hard faults show in red. Nothing is drawn from the callbacks, so
+  the timing stays as in the normal build. Built in `build/olimex-usbinfo`.
+- `UF2LOADER_HSTX_MHZ` (252, dvi/olimex): menu clock, 252 or 384.
 
 Outputs go to `<build dir>/../output/`, i.e. **all build dirs under `build/`
 share `build/output/`**, and a file there is only refreshed when its target
@@ -186,9 +199,13 @@ remaining work: `plans/rp2040-pizero.md`.
   The menu's own descriptor check replaces TinyUSB's
   `tuh_hid_parse_report_descriptor()`, which misreads 4-byte items and can
   read far past the descriptor. Keyboards get boot protocol from TinyUSB
-  itself; the menu doesn't set it again from the mount callback, where that
-  would block the next interface's configuration. Tested 2026-10-11: wired
-  keyboard, wireless keyboard+mouse receiver and the SNES clone pad all work.
+  itself; the menu asks again only from `tuh_mount_cb` (whole device set up),
+  never from `tuh_hid_mount_cb`, where it would block the next interface's
+  configuration. Only interfaces the menu reads get report transfers. The
+  number pad's 8/2/4 are Up/Down/Back with NumLock on or off.
+  `tuh_task()` runs at most every 10 ms (`usb_input_get_key()`), see the
+  Olimex section. Tested 2026-10-11: wired keyboard, wireless keyboard+mouse
+  receiver and the SNES clone pad all work (before the 10 ms change).
 - Entering the menu: press RUN twice within 0.5 s. stage3 keeps a magic value in
   `.uninitialized_data`, which RAM keeps across a RUN reset.
 
@@ -203,14 +220,43 @@ the two pins that differ), `PICO_BOARD=pico2`. Pins as PicoGameDos'
   (`SD_SPI_BAUD`, as PicoGameDos/pico-snes). No card detect.
 - Input: USB host on the Pico's own port, the PiZero's `input_usb.c`. The
   Olimex's micro-USB socket only powers the board (no data lines).
-- Display: `lcddvi.c` draws, `lcdhstx.c` sends: 640x480p60 at clk_sys 252 MHz
-  (1.20 V), HSTX at clk_sys / 2, so the USB PLL stays at 48 MHz. Core 1 takes
-  the DMA interrupt and widens each 320-pixel row one row ahead of the scan.
-- Entering the menu: RUN twice within 0.5 s (`DOUBLE_RESET_TIMEOUT_MS`). The
-  Olimex's reset button (RST1, net nRESET) is on RUN; the DVI board needs a
-  button from RUN to GND.
-- Not yet tested on hardware (2026-12-05): picture, USB input, flash writes
-  at 252 MHz, and that the double-reset flag survives the RP2350's bootrom.
+- Display: `lcddvi.c` draws, `lcdhstx.c` sends through PicoGameDos' own
+  driver (copied to `common/lcdspi/pgd_dvi/`, see its README): full HDMI
+  (AVI InfoFrame, silent audio), 640x480p60 at clk_sys 252 MHz (1.20 V), HSTX
+  at clk_sys / 2, so the USB PLL stays at 48 MHz. Core 1 takes the DMA
+  interrupt and widens each 320-pixel row one row ahead of the scan.
+- **Stacks:** core 0's stack is 2 KB at the top of scratch Y, core 1's is in
+  scratch X just below. main()'s 4 KB partition work area was on the stack and
+  overwrote core 1's stack (HDMI picture partly or not at all); it is static
+  now. Keep big buffers off the stack. (This also changes the PicoCalc menu,
+  not its stage3, as does the error text below.)
+- **Flash writes:** `rom_flash_op()` goes through `flash_safe_execute()`,
+  which refuses (-4, PICO_ERROR_NOT_PERMITTED) while core 1 runs without
+  multicore lockout. Core 1 runs from RAM only, so the menu is built with
+  `PICO_FLASH_ASSUME_CORE1_SAFE=1`. Install errors show their cause
+  (`uf2_last_error()`, e.g. "ERR: Erase 10000000 failed (-4)").
+- **Entering the menu:** RUN twice within 0.5 s (`DOUBLE_RESET_TIMEOUT_MS`).
+  RAM doesn't keep stage3's flag across an RP2350 RUN reset, so stage3 uses
+  POWMAN's CHIP_RESET.DOUBLE_TAP bit (writes need the POWMAN password),
+  which does. The bootrom only acts on it if OTP BOOT_FLAGS1.DOUBLE_TAP is
+  set, which it isn't. RP2040 keeps the RAM flag. The Olimex's reset button
+  (RST1, net nRESET) is on RUN; the DVI board needs a button from RUN to GND.
+- **USB set-up timing:** called in the menu's tight loop, `tuh_task()` sent
+  each control transfer's next stage at once, and a Logitech wireless
+  keyboard+touchpad receiver stopped answering during its first interface's
+  set-up (after 22 transfers, never mounted). The RP2040/RP2350 host driver
+  ignores a device that times out, so the set-up just hangs. The apps call
+  `tuh_task()` once a frame; the menu now calls it at most every 10 ms.
+- **CFG_TUH_HID is 4 interfaces across all devices** (as the apps): a
+  receiver takes 3, so with a hub and several devices some get none.
+- `hstx_diag` (`HSTXDIAG.uf2`, built with dvi/olimex): copied to the card as
+  `BOOT2350.uf2`, it shows colour bars over HDMI and reports clocks, HSTX and
+  pads over USB serial. For bringing up a new HDMI board.
+- Tested on the Olimex (2026-12-06): picture, double reset, installing and
+  starting apps (PicoGameDos, pico-snes), USB gamepad, wireless keyboard
+  receiver, USB number pad. The DVI board itself is untested.
+- Apps that need 1.35 V (pico-snes at 384 MHz) set it themselves; an old
+  pico-snes build without that stayed black.
 
 ## Apps tested on the ResTouch (Pico 2)
 
@@ -227,6 +273,7 @@ All with fixes merged in their own repos:
 - USB drive mode only on request (e.g. a long press) instead of on/off at build time.
 - Separate output names per board, CI matrix for restouch, README section.
 - The menu title still says "PicoCalc UF2 Loader".
+- PiZero menu with the 10 ms `tuh_task()` change: built, not retested.
 - RP2040-PiZero: menu, USB input, tiny_agi, infonesPlus and msxemulator
   (`~/Source/msxemulator`, reflashes its cart slots at boot if another app
   overwrote them) tested on hardware; next MCUME apps (in their own repo) and

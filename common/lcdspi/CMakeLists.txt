@@ -29,18 +29,12 @@ elseif (UF2LOADER_BOARD STREQUAL "dvi" OR UF2LOADER_BOARD STREQUAL "olimex")
           )
 
   # 252 MHz (1.20 V, HSTX from clk_sys / 2), or PicoGameDos' 384 (1.35 V,
-  # HSTX from the USB PLL). On the Olimex a wireless keyboard receiver only
-  # worked at 252.
+  # HSTX from the USB PLL).
   set(UF2LOADER_HSTX_MHZ "252" CACHE STRING "DVI/Olimex menu: system clock in MHz (252 or 384)")
   target_compile_definitions(lcdspi INTERFACE PGD_SYS_CLK_MHZ=${UF2LOADER_HSTX_MHZ})
 
   target_link_libraries(lcdspi INTERFACE pico_stdlib pico_multicore hardware_spi hardware_vreg
                         hardware_dma hardware_clocks hardware_pll hardware_resets board_config)
-
-  option(UF2LOADER_HSTX_TEST "Colour bars for 10 s at start, LED blinks from the HDMI interrupt" OFF)
-  if (UF2LOADER_HSTX_TEST)
-    target_compile_definitions(lcdspi INTERFACE HSTX_TEST=1)
-  endif()
 else()
   target_sources(lcdspi INTERFACE
           lcdspi.c

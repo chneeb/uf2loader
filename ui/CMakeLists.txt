@@ -90,11 +90,6 @@ if (UF2LOADER_BOARD STREQUAL "dvi" OR UF2LOADER_BOARD STREQUAL "olimex")
   pico_add_extra_outputs(hstx_diag)
 endif()
 
-option(UF2LOADER_MENU_STEPS "Show the start-up steps on screen, 6 s each (HDMI test)" OFF)
-if (UF2LOADER_MENU_STEPS)
-  target_compile_definitions(ui PRIVATE MENU_STEPS=1)
-endif()
-
 target_compile_options(ui PRIVATE -mno-unaligned-access)
 
 pico_set_program_name(ui "uf2load")
