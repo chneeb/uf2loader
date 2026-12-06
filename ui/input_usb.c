@@ -47,6 +47,10 @@
 #define REPEAT_DELAY_US (400 * 1000)
 #define REPEAT_RATE_US (150 * 1000)
 
+#ifndef USB_DEBUG
+#define USB_DEBUG 0
+#endif
+
 #define MAX_DEV (CFG_TUH_DEVICE_MAX + 2)  // device addresses start at 1, plus hub
 #define MAX_ITF CFG_TUH_HID
 
@@ -500,7 +504,20 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
   debug_status(NULL, 0);
 #endif
 
-  tuh_hid_receive_report(dev_addr, instance);
+  // Only interfaces the menu reads get report transfers, as PicoGameDos does
+  // (its keyboard code works with a wireless keyboard receiver that the menu
+  // did not read on the Olimex): a receiver's other interfaces (mouse, media
+  // keys, vendor) are left alone. Unknown devices are still read in the USB
+  // debug build, which shows their reports.
+  bool used = proto == HID_ITF_PROTOCOL_KEYBOARD;
+  if (dev_addr < MAX_DEV && instance < MAX_ITF)
+  {
+    used = used || itf_map[dev_addr][instance] || pad_info[dev_addr][instance];
+  }
+  if (used || USB_DEBUG)
+  {
+    tuh_hid_receive_report(dev_addr, instance);
+  }
 }
 
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
