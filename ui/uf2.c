@@ -12,9 +12,6 @@
 #include "boot/uf2.h"
 #include "hardware/flash.h"
 #include "pico/bootrom.h"
-#if PICO_RP2350
-#include "hardware/structs/qmi.h"
-#endif
 
 #include "debug.h"
 #include "proginfo.h"
@@ -97,39 +94,25 @@ bool family_valid(uint32_t family_id)
          family_id == RP2350_RISCV_FAMILY_ID;
 }
 
-// A flash operation at a runtime address (as the app sees flash, through the
-// ATRANS mapping bl_remap_flash() set up). If the boot ROM refuses it (seen
-// on the Olimex with a Pico 2: PICO_ERROR_NOT_PERMITTED at 0x10000000, as if
-// the address were not translated into the app partition), it is retried
-// at the physical address: the partition's start plus the offset. The ROM
-// checks that address against the partition's permissions too.
-static int flash_op(uint32_t op, uintptr_t address, uint32_t size_bytes, void* buf)
-{
-  cflash_flags_t runtime = {(op << CFLASH_OP_LSB) | (CFLASH_SECLEVEL_VALUE_SECURE << CFLASH_SECLEVEL_LSB) |
-                            (CFLASH_ASPACE_VALUE_RUNTIME << CFLASH_ASPACE_LSB)};
-  int ret = rom_flash_op(runtime, address, size_bytes, buf);
-
-  if (ret == PICO_ERROR_NOT_PERMITTED && address >= XIP_BASE &&
-      address - XIP_BASE + size_bytes <= bl_app_partition_size())
-  {
-    cflash_flags_t storage = {(op << CFLASH_OP_LSB) | (CFLASH_SECLEVEL_VALUE_SECURE << CFLASH_SECLEVEL_LSB) |
-                              (CFLASH_ASPACE_VALUE_STORAGE << CFLASH_ASPACE_LSB)};
-    ret = rom_flash_op(storage, address - XIP_BASE + bl_app_partition_offset(), size_bytes, buf);
-  }
-  return ret;
-}
-
 static inline int FLASH_ERASE(uintptr_t address, uint32_t size_bytes)
 {
+  cflash_flags_t cflash_flags = {(CFLASH_OP_VALUE_ERASE << CFLASH_OP_LSB) |
+                                 (CFLASH_SECLEVEL_VALUE_SECURE << CFLASH_SECLEVEL_LSB) |
+                                 (CFLASH_ASPACE_VALUE_RUNTIME << CFLASH_ASPACE_LSB)};
+
   // Round up size_bytes to the next sector boundary
   uint32_t size_aligned = (size_bytes + FLASH_SECTOR_SIZE - 1) & -FLASH_SECTOR_SIZE;
 
-  return flash_op(CFLASH_OP_VALUE_ERASE, address, size_aligned, NULL);
+  return rom_flash_op(cflash_flags, address, size_aligned, NULL);
 }
 
 static inline int FLASH_PROG(uintptr_t address, const void* buf, uint32_t size_bytes)
 {
-  return flash_op(CFLASH_OP_VALUE_PROGRAM, address, size_bytes, (void*)buf);
+  cflash_flags_t cflash_flags = {(CFLASH_OP_VALUE_PROGRAM << CFLASH_OP_LSB) |
+                                 (CFLASH_SECLEVEL_VALUE_SECURE << CFLASH_SECLEVEL_LSB) |
+                                 (CFLASH_ASPACE_VALUE_RUNTIME << CFLASH_ASPACE_LSB)};
+
+  return rom_flash_op(cflash_flags, address, size_bytes, (void*)buf);
 }
 
 // we don't use a modified boot stage2 on RP2350
@@ -171,14 +154,7 @@ static int erase_or_report(uintptr_t address)
   int ret = ensure_sector_erased(address);
   if (ret < 0)
   {
-#if PICO_RP2350
-    // with the first ATRANS window and the partition start, to tell a
-    // missing mapping from a refused partition
-    snprintf(uf2_error, sizeof(uf2_error), "ERR: Erase %08lx (%d) %lx %lx", (unsigned long)address, ret,
-             (unsigned long)qmi_hw->atrans[0], (unsigned long)bl_app_partition_offset());
-#else
     snprintf(uf2_error, sizeof(uf2_error), "ERR: Erase %08lx failed (%d)", (unsigned long)address, ret);
-#endif
   }
   return ret;
 }
