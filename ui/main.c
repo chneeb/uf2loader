@@ -164,6 +164,28 @@ void final_selection_callback(const char *path)
   load_firmware_by_path(path);
 }
 
+#if MENU_STEPS
+// Test build (UF2LOADER_MENU_STEPS): the start-up in steps, each shown as
+// colour bars with "STEP n: name" for 6 s, to find the step after which the
+// HDMI picture goes (DVI/Olimex)
+static void menu_step(int n, const char *name)
+{
+  static const int colours[8] = {WHITE, YELLOW, CYAN, GREEN, MAGENTA, RED, BLUE, GRAY};
+  char label[40];
+
+  for (int i = 0; i < 8; i++)
+  {
+    draw_rect_spi(i * LCD_WIDTH / 8, 0, (i + 1) * LCD_WIDTH / 8 - 1, LCD_HEIGHT - 1, colours[i]);
+  }
+  snprintf(label, sizeof(label), " STEP %d: %s ", n, name);
+  lcd_set_cursor(LCD_WIDTH / 2 - (int)strlen(label) * 4, LCD_HEIGHT / 2 - 6);
+  lcd_print_string_color(label, BLACK, WHITE);
+  sleep_ms(6000);
+}
+#else
+#define menu_step(n, name)
+#endif
+
 int main()
 {
   stdio_init_all();
@@ -197,9 +219,12 @@ int main()
 #endif
 
   lcd_init();
+  menu_step(1, "lcd_init");
 
   // Initialize filesystem
-  if (!fs_init())
+  bool fs_ok = fs_init();
+  menu_step(2, fs_ok ? "fs_init ok" : "fs_init FAILED");
+  if (!fs_ok)
   {
     text_directory_ui_set_status("Failed to mount SD card!");
     DEBUG_PRINT("Failed to mount SD card\n");
@@ -213,8 +238,10 @@ int main()
 
   text_directory_ui_init();
   text_directory_ui_set_final_callback(final_selection_callback);
+  menu_step(3, "ui_init");
 
   keypad_init();
+  menu_step(4, "keypad_init");
 
   while (keypad_get_key() > 0)
   {
