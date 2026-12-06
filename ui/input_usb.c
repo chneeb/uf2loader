@@ -434,18 +434,25 @@ static uint8_t parse_keyboard(const hid_keyboard_report_t *r)
 
   for (int i = 0; i < 6; i++)
   {
+    // The number pad's 8/2/4/6 are arrows too, NumLock on or off: a keyboard
+    // sends the same key codes either way, NumLock is only the host's reading
+    // of them (and its LED), so standalone number pads work as well
     switch (r->keycode[i])
     {
       case HID_KEY_ARROW_UP:
+      case HID_KEY_KEYPAD_8:
         b |= BTN_UP;
         break;
       case HID_KEY_ARROW_DOWN:
+      case HID_KEY_KEYPAD_2:
         b |= BTN_DOWN;
         break;
       case HID_KEY_ARROW_LEFT:
+      case HID_KEY_KEYPAD_4:
         b |= BTN_LEFT;
         break;
       case HID_KEY_ARROW_RIGHT:
+      case HID_KEY_KEYPAD_6:
         b |= BTN_RIGHT;
         break;
       case HID_KEY_ENTER:
