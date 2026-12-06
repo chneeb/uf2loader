@@ -49,6 +49,14 @@ if (UF2LOADER_BOARD STREQUAL "pizero")
   pico_set_linker_script(ui ${CMAKE_CURRENT_BINARY_DIR}/memmap_ui.ld)
 endif()
 
+if (UF2LOADER_BOARD STREQUAL "dvi" OR UF2LOADER_BOARD STREQUAL "olimex")
+  # Core 1 runs the HDMI scan-out from RAM, never from flash: without this the
+  # SDK's rom_flash_op() (flash_safe_execute) refuses every erase and program
+  # with PICO_ERROR_NOT_PERMITTED, as core 1 is running but not registered
+  # for the multicore lockout
+  target_compile_definitions(ui PRIVATE PICO_FLASH_ASSUME_CORE1_SAFE=1)
+endif()
+
 if (ui_usb_host)
   target_sources(ui PRIVATE input_usb.c lib/hidparser/hidparser.c)
   target_include_directories(ui PRIVATE usb_host lib/hidparser)
