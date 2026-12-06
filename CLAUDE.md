@@ -252,7 +252,7 @@ the two pins that differ), `PICO_BOARD=pico2`. Pins as PicoGameDos'
   `BOOT2350.uf2`, it shows colour bars over HDMI and reports clocks, HSTX and
   pads over USB serial. For bringing up a new HDMI board.
 - Tested on the Olimex (2026-12-06): picture, double reset, installing and
-  starting apps (PicoGameDos, pico-snes), USB gamepad, wireless keyboard
+  starting apps (PicoGameDos, pico-snes, pico-u6), USB gamepad, wireless keyboard
   receiver, USB number pad. The DVI board itself is untested.
 - Apps that need 1.35 V (pico-snes at 384 MHz) set it themselves; an old
   pico-snes build without that stayed black.
