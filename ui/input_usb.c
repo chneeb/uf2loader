@@ -737,7 +737,19 @@ int usb_input_get_key(void)
   uint32_t now = time_us_32();
   uint8_t buttons = 0;
 
-  tuh_task();
+  // TinyUSB's host steps run from tuh_task(), at most every 10 ms, as in the
+  // DVI apps (PicoGameDos, pico-scumm: once a frame). Called in the menu's
+  // tight loop, each control transfer's next stage went out at once, and the
+  // user's Logitech keyboard receiver (Olimex) stopped answering inside its
+  // first interface's set-up (the RP2040/RP2350 host driver ignores a device
+  // that times out, so the set-up hangs). The USB debug build, slower through
+  // its log, and the apps read it.
+  static uint32_t task_time;
+  if ((int32_t)(now - task_time) >= 0)
+  {
+    task_time = now + 10 * 1000;
+    tuh_task();
+  }
 
 #if USB_INFO
   static uint32_t info_time;
