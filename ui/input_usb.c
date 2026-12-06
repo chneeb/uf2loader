@@ -497,6 +497,28 @@ void tuh_umount_cb(uint8_t dev_addr)
   info_dirty = true;
 }
 
+static void info_draw(void);
+static char info_panic_msg[48];
+
+// PICO_PANIC_FUNCTION in the info build: the message in red on the info lines
+// (TinyUSB's host driver panics on a data sequence error), then stop
+void __attribute__((noreturn)) usb_info_panic(const char *fmt, ...)
+{
+  va_list ap;
+  va_start(ap, fmt);
+  vsnprintf(info_panic_msg, sizeof(info_panic_msg), fmt, ap);
+  va_end(ap);
+  info_draw();
+  while (true) tight_loop_contents();
+}
+
+void isr_hardfault(void)
+{
+  snprintf(info_panic_msg, sizeof(info_panic_msg), "HARD FAULT");
+  info_draw();
+  while (true) tight_loop_contents();
+}
+
 static void info_draw(void)
 {
   int y = UI_Y + UI_HEIGHT - 16 - 6 * 12;
@@ -507,12 +529,20 @@ static void info_draw(void)
     for (int d = 0; d < MAX_DEV; d++)
       for (int i = 0; i < MAX_ITF; i++) used += info_proto[d][i] != 0;
     char line[48];
-    snprintf(line, sizeof(line), "att%lu xf%lu dev%d d%u %04x:%04x hid%d/%d",
-             (unsigned long)info_attach, (unsigned long)info_xfers, info_devices, info_last_dev,
-             info_last_vid, info_last_pid, used, MAX_ITF);
+    snprintf(line, sizeof(line), "t%lu att%lu xf%lu dev%d d%u %04x:%04x hid%d/%d",
+             (unsigned long)(time_us_32() / 1000000), (unsigned long)info_attach,
+             (unsigned long)info_xfers, info_devices, info_last_dev, info_last_vid, info_last_pid,
+             used, MAX_ITF);
     lcd_set_cursor(0, y);
     lcd_print_string_color(line, CYAN, BLACK);
     y += 12;
+  }
+  if (info_panic_msg[0])
+  {
+    lcd_set_cursor(0, y);
+    lcd_print_string_color("PANIC:", WHITE, RED);
+    lcd_print_string_color(info_panic_msg, WHITE, RED);
+    return;
   }
   for (int d = 0; d < MAX_DEV; d++)
   {

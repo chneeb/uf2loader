@@ -64,7 +64,7 @@ if (ui_usb_host)
 
   option(UF2LOADER_USB_INFO "Show each USB HID interface's reports above the status bar (no TinyUSB log)" OFF)
   if (UF2LOADER_USB_INFO)
-    target_compile_definitions(ui PRIVATE USB_INFO=1)
+    target_compile_definitions(ui PRIVATE USB_INFO=1 PICO_PANIC_FUNCTION=usb_info_panic)
   endif()
 
   option(UF2LOADER_USB_DEBUG "Show the USB input state in the status bar" OFF)
