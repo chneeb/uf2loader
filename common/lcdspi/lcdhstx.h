@@ -8,4 +8,8 @@
 // clk_sys to 252 MHz and starts core 1.
 void hstx_out_start(const uint8_t *framebuf, int width, int height);
 
+// Frames started and stream restarts (a late interrupt), for diagnostics
+uint32_t hstx_frames(void);
+uint32_t lcd_restarts(void);
+
 #endif

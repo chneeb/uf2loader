@@ -63,6 +63,20 @@ if (ui_usb_host)
   endif()
 endif()
 
+# HSTX diagnostic (DVI/Olimex): the menu's HDMI output alone, a report over
+# USB serial every second; copied to the card as BOOT2350.UF2 (hstx_diag.c)
+if (UF2LOADER_BOARD STREQUAL "dvi" OR UF2LOADER_BOARD STREQUAL "olimex")
+  add_executable(hstx_diag hstx_diag.c)
+  set_target_properties(hstx_diag PROPERTIES OUTPUT_NAME "HSTXDIAG")
+  target_compile_definitions(hstx_diag PRIVATE BOARD_DIAG_NAME="${UF2LOADER_BOARD}")
+  target_link_libraries(hstx_diag pico_stdlib pico_stdio_usb hardware_dma hardware_clocks hardware_vreg
+                        lcdspi board_config)
+  pico_enable_stdio_usb(hstx_diag 1)
+  pico_enable_stdio_uart(hstx_diag 0)
+  pico_set_binary_type(hstx_diag no_flash)
+  pico_add_extra_outputs(hstx_diag)
+endif()
+
 target_compile_options(ui PRIVATE -mno-unaligned-access)
 
 pico_set_program_name(ui "uf2load")

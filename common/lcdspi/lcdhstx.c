@@ -37,8 +37,13 @@ static int __not_in_flash_func(fill_row)(int y, uint8_t *row)
   return 2;  // a colour index a pixel, through the DAC
 }
 
+static volatile uint32_t frames_sent;
+
+uint32_t hstx_frames(void) { return frames_sent; }
+
 static void __not_in_flash_func(frame_start)(void)
 {
+  frames_sent = frames_sent + 1;
 #if HSTX_TEST
   // Test build: the Pico's LED toggles every 30 frames (1 Hz blink), every
   // 4 frames (fast) for a second after the stream restarted
