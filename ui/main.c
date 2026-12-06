@@ -127,7 +127,7 @@ void load_firmware_by_path(const char *path)
       DEBUG_PRINT("bad uf2\n");
       break;
     default:
-      text_directory_ui_set_status("ERR: Unexpected error");
+      text_directory_ui_set_status(uf2_last_error()[0] ? uf2_last_error() : "ERR: Unexpected error");
       DEBUG_PRINT("unexpected error\n");
       break;
   }

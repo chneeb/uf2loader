@@ -144,6 +144,21 @@ static int ensure_sector_erased(uintptr_t address)
   return ret;
 }
 
+// What went wrong when load_application_from_uf2() returns UF2_UNKNOWN
+static char uf2_error[48];
+
+const char* uf2_last_error(void) { return uf2_error; }
+
+static int erase_or_report(uintptr_t address)
+{
+  int ret = ensure_sector_erased(address);
+  if (ret < 0)
+  {
+    snprintf(uf2_error, sizeof(uf2_error), "ERR: Erase %08lx failed (%d)", (unsigned long)address, ret);
+  }
+  return ret;
+}
+
 char* get_short_path(const char* path)
 {
   static char sfn_path[512];
@@ -184,10 +199,11 @@ enum uf2_result_e __attribute__((optimize("-O0"))) load_application_from_uf2(con
   FRESULT res;
   unsigned int bytes_read;
 
+  uf2_error[0] = 0;
   prog_area_end = (uintptr_t)bl_info_get_flash_end();
   if (!prog_area_end)
   {
-    text_directory_ui_set_status("Invalid bootloader!");
+    snprintf(uf2_error, sizeof(uf2_error), "ERR: No flash end from bootloader");
     return UF2_UNKNOWN;
   }
 
@@ -201,6 +217,7 @@ enum uf2_result_e __attribute__((optimize("-O0"))) load_application_from_uf2(con
   if (res != FR_OK)
   {
     DEBUG_PRINT("open %s fail: %s\n", filename, res);
+    snprintf(uf2_error, sizeof(uf2_error), "ERR: Open failed (FatFs %d)", (int)res);
     return UF2_UNKNOWN;
   }
 
@@ -236,9 +253,10 @@ enum uf2_result_e __attribute__((optimize("-O0"))) load_application_from_uf2(con
       // if block contains proginfo area, set it to all 0xFF's
       bl_proginfo_clear(b->data, b->target_addr, b->payload_size);
 
-      if (ensure_sector_erased(b->target_addr) < 0)
+      if (erase_or_report(b->target_addr) < 0)
       {
         DEBUG_PRINT("Erase failed for block %d at address 0x%08x\n", b->block_no, b->target_addr);
+        f_close(&fp);
         return UF2_UNKNOWN;
       }
 
@@ -258,9 +276,10 @@ enum uf2_result_e __attribute__((optimize("-O0"))) load_application_from_uf2(con
 
       if (!handle_boot_stage2(b))
       {
-        if (ensure_sector_erased(b->target_addr) < 0)
+        if (erase_or_report(b->target_addr) < 0)
         {
           // Don't even attempt to program if the erase fails
+          f_close(&fp);
           return UF2_UNKNOWN;
         }
 
