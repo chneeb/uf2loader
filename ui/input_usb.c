@@ -518,6 +518,12 @@ void tuh_hid_mount_cb(uint8_t dev_addr, uint8_t instance, uint8_t const *desc_re
   {
     tuh_hid_receive_report(dev_addr, instance);
   }
+
+  // A pause before TinyUSB configures the device's next interface: the
+  // user's wireless keyboard receiver only worked where something took that
+  // long here, in the USB debug build (TinyUSB's log) and in PicoGameDos
+  // (a line on its 115200 baud console, ~4 ms, per interface)
+  sleep_ms(5);
 }
 
 void tuh_hid_umount_cb(uint8_t dev_addr, uint8_t instance)
